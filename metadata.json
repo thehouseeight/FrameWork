@@ -1,0 +1,8 @@
+{
+  "name": "FrameWork — Operations & Organizational System",
+  "description": "AI-compatible operations management workspace dividing multi-entity organizations into 8 core operational systems, organizational hierarchies, strategies, processes, responsibilities, and software.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

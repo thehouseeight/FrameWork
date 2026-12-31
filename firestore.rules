@@ -1,0 +1,169 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidWorkspaceMeta(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'principalName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'principalName', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.principalName is string && data.principalName.size() >= 1 && data.principalName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrgEntity(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'parentGroup', 'kind', 'cluster',
+          'roleSummary', 'domain', 'locationHub', 'systemIds', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'parentGroup', 'kind', 'cluster',
+          'roleSummary', 'domain', 'locationHub', 'systemIds', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.parentGroup is string && data.parentGroup.size() >= 1 && data.parentGroup.size() <= 160
+        && data.kind in ['Company', 'Laboratory', 'Platform', 'Project', 'Holding']
+        && data.cluster in [
+          'Microelectronics & R&D',
+          'Labs & Platforms',
+          'Ventures & Commerce',
+          'Legal & Leadership'
+        ]
+        && data.roleSummary is string && data.roleSummary.size() >= 1 && data.roleSummary.size() <= 600
+        && data.domain is string && data.domain.size() <= 200
+        && data.locationHub is string && data.locationHub.size() >= 1 && data.locationHub.size() <= 140
+        && data.systemIds is list && data.systemIds.size() <= 8
+        && (data.systemIds.size() == 0 || data.systemIds[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSystemItem(data) {
+      return data.keys().hasAll([
+          'ownerId', 'systemId', 'category', 'title', 'description',
+          'ownerRole', 'linkedEntityName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'systemId', 'category', 'title', 'description',
+          'ownerRole', 'linkedEntityName', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.systemId in ['sys-1', 'sys-2', 'sys-3', 'sys-4', 'sys-5', 'sys-6', 'sys-7', 'sys-8']
+        && data.category in ['strategy', 'process', 'responsibility', 'software']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 800
+        && data.ownerRole is string && data.ownerRole.size() >= 1 && data.ownerRole.size() <= 140
+        && data.linkedEntityName is string && data.linkedEntityName.size() >= 1 && data.linkedEntityName.size() <= 160
+        && data.status in ['active', 'review', 'draft']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /workspaces/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidWorkspaceMeta(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidWorkspaceMeta(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'principalName', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+
+      match /entities/{entityId} {
+        allow get: if isValidId(userId) && isValidId(entityId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(entityId)
+          && isOwner(userId)
+          && isValidOrgEntity(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/workspaces/$(userId))
+          && get(/databases/$(database)/documents/workspaces/$(userId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(entityId)
+          && isOwner(userId)
+          && isValidOrgEntity(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'parentGroup', 'kind', 'cluster', 'roleSummary',
+            'domain', 'locationHub', 'systemIds', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(entityId) && isOwner(userId);
+      }
+
+      match /systemItems/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(itemId)
+          && isOwner(userId)
+          && isValidSystemItem(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/workspaces/$(userId))
+          && get(/databases/$(database)/documents/workspaces/$(userId)).data.ownerId == request.auth.uid;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(itemId)
+          && isOwner(userId)
+          && isValidSystemItem(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'systemId', 'category', 'title', 'description',
+            'ownerRole', 'linkedEntityName', 'status', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(itemId) && isOwner(userId);
+      }
+    }
+  }
+}
